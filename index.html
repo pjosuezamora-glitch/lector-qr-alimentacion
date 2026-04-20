@@ -197,99 +197,84 @@
       }, parentOrigin);
     }
 
-    async function iniciarEscaner() {
-      if (escaneando) return;
+   async function iniciarEscaner() {
+    if (escaneando) return;
 
-      try {
-        setEstado("Solicitando acceso a la cámara...", "warn");
+    try {
+      setEstado("Solicitando acceso a la cámara...", "warn");
 
-        await navigator.mediaDevices.getUserMedia({ video: true });
+      await navigator.mediaDevices.getUserMedia({ video: true });
 
-        qr = new Html5Qrcode("reader");
+      qr = new Html5Qrcode("reader");
 
-        const onRead = (decodedText) => {
-          if (bloqueo) return;
-          bloqueo = true;
+      const onRead = (decodedText) => {
+        if (bloqueo) return;
+        bloqueo = true;
 
-          const id = extraerId(decodedText);
+        const id = extraerId(decodedText);
 
-          if (!id) {
-            setEstado("QR inválido.", "err");
-            setTimeout(() => {
-              bloqueo = false;
-            }, 1000);
-            return;
-          }
-
-          avisarPadre(id, decodedText);
-          setEstado("Leído: " + id, "ok");
-
+        if (!id) {
+          setEstado("QR inválido.", "err");
           setTimeout(() => {
             bloqueo = false;
           }, 1000);
-        };
-
-        let iniciado = false;
-
-        try {
-          setEstado("Intentando abrir cámara trasera...", "warn");
-
-          await qr.start(
-            { facingMode: "environment" },
-            { fps: 10, qrbox: { width: 260, height: 260 } },
-            onRead
-          );
-
-          iniciado = true;
-        } catch (errorCamaraTrasera) {
-          console.error("Falló cámara trasera:", errorCamaraTrasera);
-
-          const cameras = await Html5Qrcode.getCameras();
-          console.log("Cámaras detectadas:", cameras);
-
-          if (!cameras || !cameras.length) {
-            throw new Error("No se encontraron cámaras disponibles.");
-          }
-
-          for (let i = 0; i < cameras.length; i++) {
-            try {
-              setEstado("Probando cámara disponible...", "warn");
-
-              await qr.start(
-                cameras[i].id,
-                { fps: 10, qrbox: { width: 260, height: 260 } },
-                onRead
-              );
-
-              iniciado = true;
-              break;
-            } catch (errorCamara) {
-              console.error("Falló cámara", cameras[i], errorCamara);
-            }
-          }
+          return;
         }
 
-        if (!iniciado) {
-          throw new Error("No se pudo iniciar ninguna cámara disponible.");
-        }
+        avisarPadre(id, decodedText);
+        setEstado("Leído: " + id, "ok");
 
-        escaneando = true;
-        setEstado("Escáner activo.", "ok");
+        setTimeout(() => {
+          bloqueo = false;
+        }, 1000);
+      };
 
-      } catch (err) {
-        console.error("Error al abrir cámara:", err);
+      const cameras = await Html5Qrcode.getCameras();
+      console.log("Cámaras detectadas:", cameras);
 
-        let mensaje = err && err.message ? err.message : String(err);
-
-        if (String(err && err.name).includes("NotAllowedError")) {
-          mensaje = "Permiso de cámara denegado.";
-        } else if (String(err && err.name).includes("NotReadableError")) {
-          mensaje = "La cámara está ocupada por otra app o no se pudo iniciar.";
-        }
-
-        setEstado("No se pudo abrir la cámara: " + mensaje, "err");
+      if (!cameras || !cameras.length) {
+        throw new Error("No se encontraron cámaras disponibles.");
       }
+
+      // Buscar cámara trasera por nombre
+      const trasera = cameras.find(cam => {
+        const label = String(cam.label || "").toLowerCase();
+        return (
+          label.includes("back") ||
+          label.includes("rear") ||
+          label.includes("environment") ||
+          label.includes("trasera") ||
+          label.includes("traseira")
+        );
+      });
+
+      const camaraElegida = trasera || cameras[cameras.length - 1];
+
+      console.log("Cámara elegida:", camaraElegida);
+
+      await qr.start(
+        camaraElegida.id,
+        { fps: 10, qrbox: { width: 260, height: 260 } },
+        onRead
+      );
+
+      escaneando = true;
+      setEstado("Escáner activo.", "ok");
+
+    } catch (err) {
+      console.error("Error al abrir cámara:", err);
+
+      let mensaje = err && err.message ? err.message : String(err);
+
+      if (String(err && err.name).includes("NotAllowedError")) {
+        mensaje = "Permiso de cámara denegado.";
+      } else if (String(err && err.name).includes("NotReadableError")) {
+        mensaje = "La cámara está ocupada por otra app o no se pudo iniciar.";
+      }
+
+      setEstado("No se pudo abrir la cámara: " + mensaje, "err");
     }
+  }
 
     async function detenerEscaner() {
       try {
