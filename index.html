@@ -20,7 +20,7 @@
     }
 
     .card {
-      max-width: 720px;
+      max-width: 760px;
       margin: 0 auto;
       background: #fff;
       border-radius: 16px;
@@ -39,6 +39,23 @@
       color: #475569;
       font-size: 18px;
       line-height: 1.4;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+
+    select {
+      width: 100%;
+      padding: 14px 16px;
+      font-size: 18px;
+      border-radius: 12px;
+      border: 2px solid #cbd5e1;
+      background: white;
     }
 
     #reader {
@@ -75,10 +92,10 @@
       border: none;
       border-radius: 14px;
       padding: 16px 20px;
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 700;
       cursor: pointer;
-      min-width: 220px;
+      min-width: 180px;
     }
 
     .primary {
@@ -115,6 +132,15 @@
         font-size: 22px;
       }
 
+      .controls {
+        grid-template-columns: 1fr;
+      }
+
+      select {
+        font-size: 22px;
+        padding: 18px 16px;
+      }
+
       #reader {
         min-height: 320px;
       }
@@ -129,7 +155,7 @@
 
       button {
         width: 100%;
-        font-size: 26px;
+        font-size: 24px;
         padding: 18px;
       }
 
@@ -142,7 +168,12 @@
 <body>
   <div class="card">
     <h1>Escáner QR</h1>
-    <p class="sub">Mantén esta ventana abierta y escanea varios estudiantes seguidos.</p>
+    <p class="sub">Selecciona la cámara trasera si el teléfono abre la delantera.</p>
+
+    <div class="controls">
+      <select id="cameraSelect"></select>
+      <button class="secondary" onclick="cargarCamaras()">Actualizar cámaras</button>
+    </div>
 
     <div id="reader"></div>
     <div id="estado" class="warn">Presiona “Iniciar escáner”.</div>
@@ -154,7 +185,7 @@
     </div>
 
     <div class="small-note">
-      Si la cámara no abre, cierra otras apps que la estén usando y vuelve a intentar.
+      Si abre la cámara equivocada, selecciónala manualmente arriba y vuelve a iniciar.
     </div>
   </div>
 
@@ -162,6 +193,7 @@
     let qr = null;
     let escaneando = false;
     let bloqueo = false;
+    let CAMERAS = [];
 
     const params = new URLSearchParams(window.location.search);
     const parentOrigin = params.get("parentOrigin") || "*";
@@ -197,47 +229,16 @@
       }, parentOrigin);
     }
 
-   async function iniciarEscaner() {
-    if (escaneando) return;
+    function nombreCamaraBonito(cam, idx) {
+      const label = String(cam.label || "").trim();
+      if (label) return label;
+      return "Cámara " + (idx + 1);
+    }
 
-    try {
-      setEstado("Solicitando acceso a la cámara...", "warn");
+    function detectarIndiceTrasera(cameras) {
+      if (!cameras || !cameras.length) return 0;
 
-      await navigator.mediaDevices.getUserMedia({ video: true });
-
-      qr = new Html5Qrcode("reader");
-
-      const onRead = (decodedText) => {
-        if (bloqueo) return;
-        bloqueo = true;
-
-        const id = extraerId(decodedText);
-
-        if (!id) {
-          setEstado("QR inválido.", "err");
-          setTimeout(() => {
-            bloqueo = false;
-          }, 1000);
-          return;
-        }
-
-        avisarPadre(id, decodedText);
-        setEstado("Leído: " + id, "ok");
-
-        setTimeout(() => {
-          bloqueo = false;
-        }, 1000);
-      };
-
-      const cameras = await Html5Qrcode.getCameras();
-      console.log("Cámaras detectadas:", cameras);
-
-      if (!cameras || !cameras.length) {
-        throw new Error("No se encontraron cámaras disponibles.");
-      }
-
-      // Buscar cámara trasera por nombre
-      const trasera = cameras.find(cam => {
+      const idx = cameras.findIndex(cam => {
         const label = String(cam.label || "").toLowerCase();
         return (
           label.includes("back") ||
@@ -248,33 +249,118 @@
         );
       });
 
-      const camaraElegida = trasera || cameras[cameras.length - 1];
-
-      console.log("Cámara elegida:", camaraElegida);
-
-      await qr.start(
-        camaraElegida.id,
-        { fps: 10, qrbox: { width: 260, height: 260 } },
-        onRead
-      );
-
-      escaneando = true;
-      setEstado("Escáner activo.", "ok");
-
-    } catch (err) {
-      console.error("Error al abrir cámara:", err);
-
-      let mensaje = err && err.message ? err.message : String(err);
-
-      if (String(err && err.name).includes("NotAllowedError")) {
-        mensaje = "Permiso de cámara denegado.";
-      } else if (String(err && err.name).includes("NotReadableError")) {
-        mensaje = "La cámara está ocupada por otra app o no se pudo iniciar.";
-      }
-
-      setEstado("No se pudo abrir la cámara: " + mensaje, "err");
+      if (idx >= 0) return idx;
+      return cameras.length - 1;
     }
-  }
+
+    async function cargarCamaras() {
+      try {
+        setEstado("Cargando cámaras...", "warn");
+
+        // Fuerza permiso para que los labels aparezcan
+        await navigator.mediaDevices.getUserMedia({ video: true });
+
+        const cameras = await Html5Qrcode.getCameras();
+        CAMERAS = cameras || [];
+
+        const select = document.getElementById("cameraSelect");
+        select.innerHTML = "";
+
+        if (!CAMERAS.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "No se encontraron cámaras";
+          select.appendChild(opt);
+          setEstado("No se encontraron cámaras.", "err");
+          return;
+        }
+
+        CAMERAS.forEach((cam, idx) => {
+          const opt = document.createElement("option");
+          opt.value = cam.id;
+          opt.textContent = nombreCamaraBonito(cam, idx);
+          select.appendChild(opt);
+        });
+
+        const idxTrasera = detectarIndiceTrasera(CAMERAS);
+        select.selectedIndex = idxTrasera;
+
+        setEstado("Cámaras cargadas. Selecciona una e inicia el escáner.", "ok");
+      } catch (err) {
+        console.error("Error cargando cámaras:", err);
+        let mensaje = err && err.message ? err.message : String(err);
+
+        if (String(err && err.name).includes("NotAllowedError")) {
+          mensaje = "Permiso de cámara denegado.";
+        }
+
+        setEstado("No se pudieron cargar cámaras: " + mensaje, "err");
+      }
+    }
+
+    async function iniciarEscaner() {
+      if (escaneando) return;
+
+      try {
+        const select = document.getElementById("cameraSelect");
+
+        if (!CAMERAS.length || !select.value) {
+          await cargarCamaras();
+        }
+
+        const cameraId = document.getElementById("cameraSelect").value;
+        if (!cameraId) {
+          throw new Error("Debes seleccionar una cámara.");
+        }
+
+        setEstado("Iniciando escáner...", "warn");
+
+        qr = new Html5Qrcode("reader");
+
+        const onRead = (decodedText) => {
+          if (bloqueo) return;
+          bloqueo = true;
+
+          const id = extraerId(decodedText);
+
+          if (!id) {
+            setEstado("QR inválido.", "err");
+            setTimeout(() => {
+              bloqueo = false;
+            }, 1000);
+            return;
+          }
+
+          avisarPadre(id, decodedText);
+          setEstado("Leído: " + id, "ok");
+
+          setTimeout(() => {
+            bloqueo = false;
+          }, 1000);
+        };
+
+        await qr.start(
+          cameraId,
+          { fps: 10, qrbox: { width: 260, height: 260 } },
+          onRead
+        );
+
+        escaneando = true;
+        setEstado("Escáner activo.", "ok");
+      } catch (err) {
+        console.error("Error al abrir cámara:", err);
+
+        let mensaje = err && err.message ? err.message : String(err);
+
+        if (String(err && err.name).includes("NotAllowedError")) {
+          mensaje = "Permiso de cámara denegado.";
+        } else if (String(err && err.name).includes("NotReadableError")) {
+          mensaje = "La cámara está ocupada por otra app o no se pudo iniciar.";
+        }
+
+        setEstado("No se pudo abrir la cámara: " + mensaje, "err");
+      }
+    }
 
     async function detenerEscaner() {
       try {
@@ -296,6 +382,10 @@
       if (qr && escaneando) {
         qr.stop().catch(() => {});
       }
+    });
+
+    window.addEventListener("load", () => {
+      cargarCamaras();
     });
   </script>
 </body>
