@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Escáner QR</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 16px;
+      background: #f3f6fb;
+      color: #1f2937;
+      text-align: center;
+    }
+
+    .card {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+    }
+
+    h1 {
+      margin: 0 0 8px 0;
+      font-size: 28px;
+    }
+
+    .sub {
+      margin: 0 0 16px 0;
+      color: #475569;
+      font-size: 16px;
+    }
+
+    #reader {
+      width: 100%;
+      max-width: 520px;
+      margin: 0 auto 16px auto;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    #estado {
+      margin-top: 10px;
+      font-size: 18px;
+      font-weight: 700;
+      min-height: 28px;
+    }
+
+    .ok { color: #166534; }
+    .warn { color: #b45309; }
+    .err { color: #b91c1c; }
+
+    .row {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 14px 18px;
+      font-size: 18px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .primary {
+      background: #0b5d3b;
+      color: white;
+    }
+
+    .secondary {
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+
+    @media (max-width: 768px) {
+      h1 { font-size: 30px; }
+      .sub { font-size: 18px; }
+      button { width: 100%; font-size: 22px; padding: 18px; }
+      #estado { font-size: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Escáner QR</h1>
+    <p class="sub">Mantén esta ventana abierta y escanea varios estudiantes seguidos.</p>
+
+    <div id="reader"></div>
+    <div id="estado" class="warn">Presiona “Iniciar escáner”.</div>
+
+    <div class="row">
+      <button class="primary" onclick="iniciarEscaner()">Iniciar escáner</button>
+      <button class="secondary" onclick="detenerEscaner()">Detener escáner</button>
+      <button class="secondary" onclick="window.close()">Cerrar ventana</button>
+    </div>
+  </div>
+
+  <script>
+    let qr = null;
+    let escaneando = false;
+    let bloqueo = false;
+
+    const params = new URLSearchParams(window.location.search);
+    const parentOrigin = params.get("parentOrigin") || "*";
+
+    function setEstado(msg, cls) {
+      const el = document.getElementById("estado");
+      el.className = cls || "";
+      el.textContent = msg;
+    }
+
+    function extraerId(textoQR) {
+      const texto = String(textoQR || "").trim();
+      if (!texto) return "";
+
+      const m = texto.match(/[?&]id=([^&]+)/i);
+      if (m && m[1]) return decodeURIComponent(m[1]).trim();
+
+      return texto;
+    }
+
+    function avisarPadre(idLeido, rawText) {
+      if (!window.opener) {
+        setEstado("No se encontró la ventana principal.", "err");
+        return;
+      }
+
+      window.opener.postMessage({
+        type: "qr-scan",
+        idAlumno: idLeido,
+        rawText: rawText
+      }, parentOrigin);
+    }
+
+    async function iniciarEscaner() {
+      if (escaneando) return;
+
+      try {
+        await navigator.mediaDevices.getUserMedia({ video: true });
+
+        qr = new Html5Qrcode("reader");
+        await qr.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 260, height: 260 } },
+          (decodedText) => {
+            if (bloqueo) return;
+            bloqueo = true;
+
+            const id = extraerId(decodedText);
+            if (!id) {
+              setEstado("QR inválido.", "err");
+              setTimeout(() => bloqueo = false, 1000);
+              return;
+            }
+
+            avisarPadre(id, decodedText);
+            setEstado("Leído: " + id, "ok");
+
+            setTimeout(() => {
+              bloqueo = false;
+            }, 1000);
+          }
+        );
+
+        escaneando = true;
+        setEstado("Escáner activo.", "ok");
+      } catch (err) {
+        setEstado("No se pudo abrir la cámara: " + (err.message || err), "err");
+      }
+    }
+
+    async function detenerEscaner() {
+      try {
+        if (qr && escaneando) {
+          await qr.stop();
+          await qr.clear();
+        }
+      } catch (err) {}
+
+      qr = null;
+      escaneando = false;
+      bloqueo = false;
+      setEstado("Escáner detenido.", "warn");
+    }
+
+    window.addEventListener("beforeunload", () => {
+      if (qr && escaneando) {
+        qr.stop().catch(() => {});
+      }
+    });
+  </script>
+</body>
+</html>
