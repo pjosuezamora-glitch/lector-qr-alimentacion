@@ -6,6 +6,10 @@
   <title>Escáner QR</title>
   <script src="https://unpkg.com/html5-qrcode"></script>
   <style>
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       font-family: Arial, sans-serif;
       margin: 0;
@@ -26,13 +30,15 @@
 
     h1 {
       margin: 0 0 8px 0;
-      font-size: 28px;
+      font-size: 30px;
+      line-height: 1.15;
     }
 
     .sub {
       margin: 0 0 16px 0;
       color: #475569;
-      font-size: 16px;
+      font-size: 18px;
+      line-height: 1.4;
     }
 
     #reader {
@@ -41,13 +47,16 @@
       margin: 0 auto 16px auto;
       border-radius: 12px;
       overflow: hidden;
+      min-height: 280px;
+      background: #e5e7eb;
     }
 
     #estado {
       margin-top: 10px;
-      font-size: 18px;
+      font-size: 22px;
       font-weight: 700;
-      min-height: 28px;
+      min-height: 36px;
+      line-height: 1.35;
     }
 
     .ok { color: #166534; }
@@ -56,19 +65,20 @@
 
     .row {
       display: flex;
-      gap: 10px;
+      gap: 12px;
       justify-content: center;
       flex-wrap: wrap;
-      margin-top: 14px;
+      margin-top: 16px;
     }
 
     button {
       border: none;
-      border-radius: 12px;
-      padding: 14px 18px;
-      font-size: 18px;
+      border-radius: 14px;
+      padding: 16px 20px;
+      font-size: 22px;
       font-weight: 700;
       cursor: pointer;
+      min-width: 220px;
     }
 
     .primary {
@@ -81,11 +91,51 @@
       color: #0f172a;
     }
 
+    .small-note {
+      margin-top: 14px;
+      font-size: 15px;
+      color: #64748b;
+      line-height: 1.4;
+    }
+
     @media (max-width: 768px) {
-      h1 { font-size: 30px; }
-      .sub { font-size: 18px; }
-      button { width: 100%; font-size: 22px; padding: 18px; }
-      #estado { font-size: 20px; }
+      body {
+        padding: 12px;
+      }
+
+      .card {
+        padding: 16px;
+      }
+
+      h1 {
+        font-size: 34px;
+      }
+
+      .sub {
+        font-size: 22px;
+      }
+
+      #reader {
+        min-height: 320px;
+      }
+
+      #estado {
+        font-size: 24px;
+      }
+
+      .row {
+        flex-direction: column;
+      }
+
+      button {
+        width: 100%;
+        font-size: 26px;
+        padding: 18px;
+      }
+
+      .small-note {
+        font-size: 18px;
+      }
     }
   </style>
 </head>
@@ -101,6 +151,10 @@
       <button class="primary" onclick="iniciarEscaner()">Iniciar escáner</button>
       <button class="secondary" onclick="detenerEscaner()">Detener escáner</button>
       <button class="secondary" onclick="window.close()">Cerrar ventana</button>
+    </div>
+
+    <div class="small-note">
+      Si la cámara no abre, cierra otras apps que la estén usando y vuelve a intentar.
     </div>
   </div>
 
@@ -123,7 +177,9 @@
       if (!texto) return "";
 
       const m = texto.match(/[?&]id=([^&]+)/i);
-      if (m && m[1]) return decodeURIComponent(m[1]).trim();
+      if (m && m[1]) {
+        return decodeURIComponent(m[1]).trim();
+      }
 
       return texto;
     }
@@ -145,36 +201,93 @@
       if (escaneando) return;
 
       try {
+        setEstado("Solicitando acceso a la cámara...", "warn");
+
         await navigator.mediaDevices.getUserMedia({ video: true });
 
         qr = new Html5Qrcode("reader");
-        await qr.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 260, height: 260 } },
-          (decodedText) => {
-            if (bloqueo) return;
-            bloqueo = true;
 
-            const id = extraerId(decodedText);
-            if (!id) {
-              setEstado("QR inválido.", "err");
-              setTimeout(() => bloqueo = false, 1000);
-              return;
-            }
+        const onRead = (decodedText) => {
+          if (bloqueo) return;
+          bloqueo = true;
 
-            avisarPadre(id, decodedText);
-            setEstado("Leído: " + id, "ok");
+          const id = extraerId(decodedText);
 
+          if (!id) {
+            setEstado("QR inválido.", "err");
             setTimeout(() => {
               bloqueo = false;
             }, 1000);
+            return;
           }
-        );
+
+          avisarPadre(id, decodedText);
+          setEstado("Leído: " + id, "ok");
+
+          setTimeout(() => {
+            bloqueo = false;
+          }, 1000);
+        };
+
+        let iniciado = false;
+
+        try {
+          setEstado("Intentando abrir cámara trasera...", "warn");
+
+          await qr.start(
+            { facingMode: "environment" },
+            { fps: 10, qrbox: { width: 260, height: 260 } },
+            onRead
+          );
+
+          iniciado = true;
+        } catch (errorCamaraTrasera) {
+          console.error("Falló cámara trasera:", errorCamaraTrasera);
+
+          const cameras = await Html5Qrcode.getCameras();
+          console.log("Cámaras detectadas:", cameras);
+
+          if (!cameras || !cameras.length) {
+            throw new Error("No se encontraron cámaras disponibles.");
+          }
+
+          for (let i = 0; i < cameras.length; i++) {
+            try {
+              setEstado("Probando cámara disponible...", "warn");
+
+              await qr.start(
+                cameras[i].id,
+                { fps: 10, qrbox: { width: 260, height: 260 } },
+                onRead
+              );
+
+              iniciado = true;
+              break;
+            } catch (errorCamara) {
+              console.error("Falló cámara", cameras[i], errorCamara);
+            }
+          }
+        }
+
+        if (!iniciado) {
+          throw new Error("No se pudo iniciar ninguna cámara disponible.");
+        }
 
         escaneando = true;
         setEstado("Escáner activo.", "ok");
+
       } catch (err) {
-        setEstado("No se pudo abrir la cámara: " + (err.message || err), "err");
+        console.error("Error al abrir cámara:", err);
+
+        let mensaje = err && err.message ? err.message : String(err);
+
+        if (String(err && err.name).includes("NotAllowedError")) {
+          mensaje = "Permiso de cámara denegado.";
+        } else if (String(err && err.name).includes("NotReadableError")) {
+          mensaje = "La cámara está ocupada por otra app o no se pudo iniciar.";
+        }
+
+        setEstado("No se pudo abrir la cámara: " + mensaje, "err");
       }
     }
 
@@ -184,7 +297,9 @@
           await qr.stop();
           await qr.clear();
         }
-      } catch (err) {}
+      } catch (err) {
+        console.error("Error al detener escáner:", err);
+      }
 
       qr = null;
       escaneando = false;
